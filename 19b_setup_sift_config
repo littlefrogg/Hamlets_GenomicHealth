@@ -1,0 +1,86 @@
+#!/bin/bash
+
+# Load required modules
+module load samtools
+module load bedtools
+module load gffread
+module load seqkit
+
+# Create configuration file
+cat << EOF > /home/ewootton/projects/rrg-barrett/ewootton/thesis/caribou/scripts/SIFT4G_Create_Genomic_DB/caribou_config.txt
+GENETIC_CODE_TABLE=1
+GENETIC_CODE_TABLENAME=Standard
+MITO_GENETIC_CODE_TABLE=2
+MITO_GENETIC_CODE_TABLENAME=Vertebrate Mitochondrial
+
+PARENT_DIR=/home/ewootton/projects/rrg-barrett/ewootton/thesis/caribou/scripts/sift_db
+ORG=rangifer_tarandus
+ORG_VERSION=GCA_949782905.1_mRanTar1.h1.1
+
+# Running SIFT 4G
+SIFT4G_PATH=/home/ewootton/projects/rrg-barrett/ewootton/thesis/caribou/scripts/sift4g/bin/sift4g
+PROTEIN_DB=/home/ewootton/projects/rrg-barrett/ewootton/thesis/caribou/scripts/sift_db/uniref90.fasta
+
+# Sub-directories, don't need to change
+GENE_DOWNLOAD_DEST=gene-annotation-src
+CHR_DOWNLOAD_DEST=chr-src
+LOGFILE=Log.txt
+ZLOGFILE=Log2.txt
+FASTA_DIR=fasta
+SUBST_DIR=subst
+ALIGN_DIR=SIFT_alignments
+SIFT_SCORE_DIR=SIFT_predictions
+SINGLE_REC_BY_CHR_DIR=singleRecords
+SINGLE_REC_WITH_SIFTSCORE_DIR=singleRecords_with_scores
+DBSNP_DIR=dbSNP
+
+# Doesn't need to change
+FASTA_LOG=fasta.log
+INVALID_LOG=invalid.log
+PEPTIDE_LOG=peptide.log
+ENS_PATTERN=ENS
+SINGLE_RECORD_PATTERN=:change:_aa1valid_dbsnp.singleRecord
+EOF
+
+# Create directory structure
+mkdir -p /home/ewootton/projects/rrg-barrett/ewootton/thesis/caribou/scripts/sift_db/chr-src
+mkdir -p /home/ewootton/projects/rrg-barrett/ewootton/thesis/caribou/scripts/sift_db/gene-annotation-src
+
+# Copy, sort, and compress reference genome
+echo "Copying, sorting, and compressing reference genome..."
+REFERENCE_GENOME="/home/ewootton/projects/rrg-barrett/ewootton/thesis/caribou/rangifer_tarandus_reference/GCA_949782905.1_mRanTar1.h1.1_genomic.fna"
+SORTED_GENOME="/home/ewootton/projects/rrg-barrett/ewootton/thesis/caribou/scripts/sift_db/chr-src/genome.fa"
+
+# Copy the reference genome
+cp "$REFERENCE_GENOME" "$SORTED_GENOME"
+
+# Sort the genome using seqkit
+seqkit sort "$SORTED_GENOME" -o "${SORTED_GENOME}.sorted"
+
+# Replace the original file with the sorted one
+mv "${SORTED_GENOME}.sorted" "$SORTED_GENOME"
+
+# Compress the sorted reference genome
+gzip "$SORTED_GENOME"
+
+# Process the GTF file
+echo "Processing GTF file..."
+GTF_FILE="/home/ewootton/projects/rrg-barrett/ewootton/thesis/caribou/rangifer_tarandus_reference/genomic.gtf"
+PARENT_DIR="/home/ewootton/projects/rrg-barrett/ewootton/thesis/caribou/scripts/sift_db"
+
+# Sort the GTF file in its original directory
+echo "Sorting GTF file..."
+GTF_FILENAME=$(basename "$GTF_FILE")
+SORTED_GTF="${GTF_FILE}.sorted"
+(grep "^#" "$GTF_FILE"; grep -v "^#" "$GTF_FILE" | sort -k1,1 -k4,4n) > "$SORTED_GTF"
+
+# Compress the sorted GTF file 
+gzip "$SORTED_GTF"
+
+# Copy the compressed sorted GTF file to the gene-annotation-src directory
+cp "${SORTED_GTF}.gz" "${PARENT_DIR}/gene-annotation-src/annotations.gtf.gz"
+
+# Clean up
+echo "Configuration file created and directory structure set up."
+echo "Reference genome has been copied, sorted using seqkit, compressed, and placed in the appropriate directory."
+echo "GTF file has been processed, sorted, compressed in its original directory, and copied to the gene-annotation-src directory."
