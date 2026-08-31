@@ -1,0 +1,140 @@
+#!/bin/bash
+
+################################################################################
+#
+#  STAR Multi-Reference Quick Start
+#  
+#  Copy-paste commands to run the 9-reference GERP analysis
+#
+################################################################################
+
+PROJECT_BASE="/home/paiges/scratch/Hamlets/GERP_test1"
+SCRIPTS_DIR="${PROJECT_BASE}/Job_Scripts"
+
+################################################################################
+#  STEP 1: Verify setup (run once)
+################################################################################
+
+echo "[STEP 1] Verifying setup..."
+
+# Check directories exist
+[ -d "${PROJECT_BASE}/phyps2e_fasta_cleanup/species_fastas" ] && echo "✓ Species FASTAs found" || echo "✗ FASTAs missing"
+[ -d "${PROJECT_BASE}/Phylogenetic_Trees" ] && echo "✓ Tree files found" || echo "✗ Tree files missing"
+[ -f "${PROJECT_BASE}/gerp/GERPplusplus/gerpcol" ] && echo "✓ GERP binary found" || echo "✗ GERP binary missing"
+[ -f "${SCRIPTS_DIR}/00_star_multiref_config.sh" ] && echo "✓ Config found" || echo "✗ Config missing"
+
+echo ""
+echo "If all checks pass, proceed to STEP 2."
+echo ""
+
+################################################################################
+#  STEP 2: Submit STAR alignment jobs (9 parallel runs, ~24h each)
+################################################################################
+
+echo "[STEP 2] Submitting STAR alignment jobs..."
+echo ""
+echo "Run this command:"
+echo ""
+echo "  cd ${SCRIPTS_DIR}"
+echo "  bash run_star_multiref.sh"
+echo ""
+echo "This will submit 27 jobs total: 9 reference index jobs, 9 query arrays, and 9 assembly jobs."
+echo "Monitor with: squeue -u \$(whoami)"
+echo ""
+echo "Expected output: 9 SLURM job IDs"
+echo ""
+
+################################################################################
+#  STEP 3: Wait for Phase 1 to complete
+################################################################################
+
+echo "[STEP 3] Wait for all 9 alignment jobs to finish"
+echo ""
+echo "Check job status:"
+echo "  squeue -u \$(whoami)"
+echo ""
+echo "Estimated time: the 9 reference index jobs are long-running; query jobs are shorter and parallel; assembly jobs are quick"
+echo ""
+echo "Once all jobs are COMPLETED, proceed to STEP 4."
+echo ""
+
+################################################################################
+#  STEP 4: Run GERP analysis on alignment outputs
+################################################################################
+
+echo "[STEP 4] Run GERP analysis..."
+echo ""
+echo "After all Phase 1 jobs complete, run:"
+echo ""
+echo "  cd ${SCRIPTS_DIR}"
+echo "  bash run_star_multiref_gerp.sh"
+echo ""
+echo "This will:"
+echo "  - Process all 9 reference frameworks"
+echo "  - Run gerpcol on each scaffold MFA (34 × 9 = 306 gerpcol runs)"
+echo "  - Generate RS score files"
+echo ""
+echo "Estimated time: 1-4 hours"
+echo ""
+
+################################################################################
+#  STEP 5: Aggregate and analyze results
+################################################################################
+
+echo "[STEP 5] Aggregate RS scores..."
+echo ""
+echo "After GERP analysis completes, run:"
+echo ""
+echo "  cd ${SCRIPTS_DIR}"
+echo "  bash run_star_aggregate_rs.sh"
+echo ""
+echo "This will produce:"
+echo "  - species_genetic_load_by_reference.tsv (detailed comparison table)"
+echo "  - species_ranked_by_genetic_load.tsv (ranked by genetic load)"
+echo ""
+
+################################################################################
+#  Results location
+################################################################################
+
+echo "[RESULTS] Output locations:"
+echo ""
+echo "Total results directory:"
+echo "  ${PROJECT_BASE}/STAR_multiref_analysis/"
+echo ""
+echo "Alignment outputs (Phase 1):"
+echo "  ${PROJECT_BASE}/STAR_multiref_analysis/results/STAR_*_ref/Scaffold*.mfa"
+echo ""
+echo "GERP RS scores (Phase 2):"
+echo "  ${PROJECT_BASE}/STAR_multiref_analysis/05_GERP_RS_multiref/gerp_*_ref/*.rs_scores.tsv"
+echo ""
+echo "Analysis tables (Phase 3):"
+echo "  ${PROJECT_BASE}/STAR_multiref_analysis/08_RS_Analysis/"
+echo ""
+
+################################################################################
+#  Full command chain (for reference)
+################################################################################
+
+echo ""
+echo "[FULL COMMAND CHAIN] To run all steps in sequence:"
+echo ""
+cat << 'COMMANDS'
+
+cd /home/paiges/scratch/Hamlets/GERP_test1/Job_Scripts
+
+# Phase 1: Submit alignment jobs (wait 24 hours)
+bash run_star_multiref.sh
+
+# (Check squeue to monitor)
+# Once all 9 jobs complete, proceed:
+
+# Phase 2: Run GERP analysis
+bash run_star_multiref_gerp.sh
+
+# Phase 3: Aggregate results
+bash run_star_aggregate_rs.sh
+
+COMMANDS
+
+echo ""
