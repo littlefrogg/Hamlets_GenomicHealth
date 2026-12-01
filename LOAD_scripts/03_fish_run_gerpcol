@@ -1,0 +1,259 @@
+#!/bin/bash
+#SBATCH --job-name=fish_gerpcol
+#SBATCH --time=24:00:00
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=16G
+#SBATCH --output=fish_gerpcol_%j.log
+#SBATCH --error=fish_gerpcol_%j.err
+#SBATCH --account==
+#SBATCH --mail-type=ALL
+#SBATCH --mail-user=
+
+# Run Taylor et al. 2025's modified gerpcol fork
+# on each scaffold MFA from 02_fish_maf_to_scaffold_mfa.sh.
+#
+# Parameters:
+#   MUT_RATE_PER_YEAR=1.85e-8 with TREE_UNITS=Myr  ->  gerpcol -s 0.0185.
+#   PRUNED_TREE is a TimeTree.org tree of the 10 MAF taxa, branch lengths in Myr.
+#   gerpcol's -s multiplies branch lengths into substitutions/site, so it must
+#   match the tree's units: "Myr" -> rate*1e6, "year" -> rate, "subs" -> 1.
+#   The tip-name check below stops the run if the tree does
+#   not match the MAF taxa.
+#
+# Methodology (Taylor et al.): focal species (Hypoplectrus_puella) is
+# EXCLUDED from each scaffold's MFA (handled already by
+# 02_fish_maf_to_scaffold_mfa.sh) but IS included in the tree, since the
+# tree defines the full phylogenetic context including the focal branch,
+# while the alignment itself only contains the outgroup species actually
+# observed.
+#
+# -e flag: three outgroup/relative species whose alleles are printed in
+# the output, for downstream derived-allele calling (matches Taylor et
+# al.'s R script convention of comparing against exactly three outgroups).
+# Using the three closest relatives to Hypoplectrus_puella in the pruned
+# tree by default — confirm this choice fits your analysis.
+#
+# Output: one <scaffold>.rs_scores.tsv per scaffold, in GERP_DIR
+
+set -euo pipefail
+
+BASE_DIR="/home/paiges/scratch/Hamlets"
+SCRIPT_DIR="${BASE_DIR}/scripts/PhyloP/my_PhyloP_scripts/conservation"
+MFA_DIR="${SCRIPT_DIR}/scaffold_mfas"
+GERP_DIR="${BASE_DIR}/GERP_direct"
+GERP_SETUP_DIR="${BASE_DIR}/gerp_modified"
+GERP_BIN="${GERP_SETUP_DIR}/gerp/gerpcol"
+
+# TimeTree.org tree for the 10 MAF taxa (branch lengths in Myr)
+PRUNED_TREE="${SCRIPT_DIR}/pruned_10species_tree.nwk"
+
+VCF_INPUT="${BASE_DIR}/phyps2e_all.snpeff.vcf.gz"   # for ts/tv ratio (-r)
+
+# Both must be set; the script computes
+# gerpcol's -s from them so a per-year rate can never be passed to a tree in Myr.
+MUT_RATE_PER_YEAR="1.85e-8"      # chosen: -s 0.0185 for a Myr tree (= 3.7e-8/generation ÷ 2 yr/generation)
+TREE_UNITS="Myr"                 # TimeTree.org branch lengths are millions of years
+
+# Three closest relatives to Hypoplectrus_puella in the pruned tree, for
+# the -e flag. 
+OUTGROUP_SPECIES="Serranus_cabrilla-Plectropomus_leopardus-Epinephelus_akaara"
+
+echo "=========================================="
+echo "Fish GERP: gerpcol Run (Taylor et al. fork)"
+echo "=========================================="
+echo "MFA directory:    ${MFA_DIR}"
+echo "Tree:             ${PRUNED_TREE}"
+echo "Mutation rate/yr:   ${MUT_RATE_PER_YEAR}   (tree units: ${TREE_UNITS})"
+echo "Outgroup species:  ${OUTGROUP_SPECIES}"
+echo "Output directory:  ${GERP_DIR}"
+echo "=========================================="
+echo ""
+
+# ============================================================================
+# Validation
+# ============================================================================
+
+if [[ "${MUT_RATE_PER_YEAR}" == "CONFIRM" || "${TREE_UNITS}" == "CONFIRM" ]]; then
+    echo "ERROR: MUT_RATE_PER_YEAR and/or TREE_UNITS is still a placeholder." >&2
+    echo "Set a teleost-appropriate per-year rate and the units of PRUNED_TREE's" >&2
+    echo "branch lengths (Myr | year | subs) directly in this script." >&2
+    exit 1
+fi
+
+case "${TREE_UNITS}" in
+    Myr)  GERP_SUB_RATE=$(awk -v r="${MUT_RATE_PER_YEAR}" 'BEGIN{printf "%.10g", r*1e6}') ;;
+    year) GERP_SUB_RATE="${MUT_RATE_PER_YEAR}" ;;
+    subs) GERP_SUB_RATE=1 ;;
+    *)    echo "ERROR: TREE_UNITS must be Myr, year or subs (got '${TREE_UNITS}')" >&2; exit 1 ;;
+esac
+echo "gerpcol -s = ${GERP_SUB_RATE}  (${MUT_RATE_PER_YEAR}/site/yr, tree in ${TREE_UNITS})"
+
+for f in "${PRUNED_TREE}" "${VCF_INPUT}"; do
+    if [[ ! -f "${f}" ]]; then
+        echo "ERROR: Missing file: ${f}" >&2
+        exit 1
+    fi
+done
+
+if [[ ! -d "${MFA_DIR}" ]] || [[ -z "$(find "${MFA_DIR}" -name '*_GERP_formatted.mfa' -print -quit)" ]]; then
+    echo "ERROR: No scaffold MFA files found in ${MFA_DIR}" >&2
+    echo "Run 02_fish_maf_to_scaffold_mfa.sh first." >&2
+    exit 1
+fi
+
+echo "✓ Input files present"
+
+# gerpcol needs tree tips that match the alignment. The tree must contain exactly
+# the 10 taxa exported by 01_fish_hal2maf_export.sh (the focal species stays in
+# the tree even though 02_ excluded it from the MFAs).
+EXPECTED_TAXA="Hypoplectrus_puella Serranus_cabrilla Plectropomus_leopardus Epinephelus_akaara Epinephelus_lanceolatus Epinephelus_coioides Epinephelus_fuscoguttatus Chromileptes_altivelis Cephalopholis_sonnerati Lethrinus_olivaceus"
+TREE_TIPS=$(grep -oE '[(,][A-Za-z_][^:,()]*:' "${PRUNED_TREE}" | sed -E 's/^.(.*):$/\1/' | sort -u)
+WANT_TIPS=$(printf '%s\n' ${EXPECTED_TAXA} | sort -u)
+if [[ "${TREE_TIPS}" != "${WANT_TIPS}" ]]; then
+    echo "ERROR: tree tips in ${PRUNED_TREE} do not match the 10 MAF taxa." >&2
+    echo "Only in tree:" >&2;   comm -23 <(echo "${TREE_TIPS}") <(echo "${WANT_TIPS}") | sed 's/^/  /' >&2
+    echo "Missing from tree:" >&2; comm -13 <(echo "${TREE_TIPS}") <(echo "${WANT_TIPS}") | sed 's/^/  /' >&2
+    exit 1
+fi
+echo "✓ Tree tips match the 10 MAF taxa"
+
+mkdir -p "${GERP_DIR}"
+
+# ============================================================================
+# Set up Taylor et al.'s modified gerpcol fork (one-time; skipped if
+# already compiled)
+# ============================================================================
+
+if [[ ! -f "${GERP_BIN}" || ! -x "${GERP_BIN}" ]]; then
+    echo "Modified gerpcol not found — downloading and compiling..."
+    echo "Source: https://github.com/BeckySTaylor/GERP/tree/main"
+    echo ""
+    echo "MANUAL STEP REQUIRED — this script does not fetch external code"
+    echo "automatically. On Narval:"
+    echo "  mkdir -p ${GERP_SETUP_DIR}"
+    echo "  cd ${GERP_SETUP_DIR}"
+    echo "  wget <gerp_modified.tar.gz URL from the GitHub repo above>"
+    echo "  tar -xzf gerp_modified.tar.gz"
+    echo "  make clean && make"
+    echo "Then re-run this script."
+    exit 1
+fi
+
+echo "✓ Modified gerpcol binary found: ${GERP_BIN}"
+
+# ============================================================================
+# Compute transition/transversion ratio for -r (mechanical, per Taylor's
+# Step 6)
+# ============================================================================
+
+module load StdEnv/2023 bcftools
+
+echo ""
+echo "Computing ts/tv ratio from ${VCF_INPUT}..."
+TSTV_RAW=$(bcftools stats "${VCF_INPUT}" | grep "^TSTV" | awk '{print $5}')
+
+if [[ -z "${TSTV_RAW}" ]]; then
+    echo "ERROR: Could not extract ts/tv ratio from bcftools stats output" >&2
+    exit 1
+fi
+
+echo "✓ ts/tv ratio: ${TSTV_RAW}"
+
+# ============================================================================
+# Run gerpcol per scaffold
+# ============================================================================
+
+echo ""
+echo "Running gerpcol on each scaffold MFA..."
+echo "Start time: $(date)"
+
+N_SCAFFOLDS=0
+N_FAILED=0
+N_SKIPPED=0
+
+for mfa_file in "${MFA_DIR}"/*_GERP_formatted.mfa; do
+    [[ -s "${mfa_file}" ]] || { echo "  skipping empty MFA: ${mfa_file}"; continue; }
+    basename=$(basename "${mfa_file}" "_GERP_formatted.mfa")
+    N_SCAFFOLDS=$((N_SCAFFOLDS + 1))
+
+    echo "  [${N_SCAFFOLDS}] Running gerpcol on ${basename}..."
+
+    # The modified gerpcol fork dereferences every -e sequence name without
+    # checking that it is present in this scaffold's sparse MFA.  Keep only
+    # requested outgroups present in this file and require three aligned taxa
+    # before invoking the fork.
+    n_taxa=$(grep -c '^>' "${mfa_file}")
+    if [[ "${n_taxa}" -lt 3 ]]; then
+        echo "    SKIPPING: ${basename} has only ${n_taxa} aligned taxa" >&2
+        N_SKIPPED=$((N_SKIPPED + 1))
+        continue
+    fi
+
+    available_outgroups=""
+    IFS='-' read -ra requested_outgroups <<< "${OUTGROUP_SPECIES}"
+    for species in "${requested_outgroups[@]}"; do
+        if grep -q "^>${species}$" "${mfa_file}"; then
+            if [[ -n "${available_outgroups}" ]]; then
+                available_outgroups+="-"
+            fi
+            available_outgroups+="${species}"
+        fi
+    done
+    if [[ -z "${available_outgroups}" ]]; then
+        echo "    SKIPPING: none of the requested outgroups are aligned" >&2
+        N_SKIPPED=$((N_SKIPPED + 1))
+        continue
+    fi
+
+    rates_file="${mfa_file}.rates"
+
+    if ! "${GERP_BIN}" \
+        -t "${PRUNED_TREE}" \
+        -s "${GERP_SUB_RATE}" \
+        -f "${mfa_file}" \
+        -a \
+        -e "${available_outgroups}" \
+        -v \
+        -r "${TSTV_RAW}" \
+        > "${GERP_DIR}/${basename}.log" 2>&1
+    then
+        echo "    WARNING: gerpcol failed for ${basename} — see ${GERP_DIR}/${basename}.log" >&2
+        N_FAILED=$((N_FAILED + 1))
+        continue
+    fi
+
+    # The fork writes beside the MFA; move the result into the requested output directory.
+    if [[ -f "${rates_file}" ]]; then
+        mv "${rates_file}" "${GERP_DIR}/${basename}.rs_scores.tsv"
+    else
+        echo "    WARNING: gerpcol produced no rates file for ${basename}" >&2
+        N_FAILED=$((N_FAILED + 1))
+    fi
+done
+
+echo "End time: $(date)"
+
+# ============================================================================
+# Summary
+# ============================================================================
+
+echo ""
+echo "=========================================="
+echo "gerpcol Run Complete"
+echo "=========================================="
+echo "Scaffolds processed: ${N_SCAFFOLDS}"
+echo "Failed:               ${N_FAILED}"
+echo "Skipped (insufficient taxa/outgroups): ${N_SKIPPED}"
+echo "Output directory:     ${GERP_DIR}"
+ls "${GERP_DIR}"/*.rs_scores.tsv 2>/dev/null | wc -l
+echo ""
+
+if [[ "${N_FAILED}" -gt 0 ]]; then
+    echo "⚠️ ${N_FAILED} scaffold(s) failed — check individual .log files before proceeding."
+fi
+
+echo "Next step: CONSERVATION_GUIDE.md Step 4 (rename accessions to LG-style"
+echo "names before merging with the annotated VCF)."
+echo "=========================================="
+
+exit 0
