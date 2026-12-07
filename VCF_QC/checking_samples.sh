@@ -5,9 +5,9 @@
 #SBATCH --mem=16G
 #SBATCH --output=checking_samples_%j.log
 #SBATCH --error=checking_samples_%j.err
-#SBATCH --account=def-barrett
+#SBATCH --account=
 #SBATCH --mail-type=ALL
-#SBATCH --mail-user=paige.smallman@mail.mcgill.ca
+#SBATCH --mail-user=
 
 set -euo pipefail
 
